@@ -128,73 +128,82 @@ class VisionThesisSystem:
             t.start()
 
     def process_analytics(self, frame, boxes, track_ids, class_ids, names):
-        """Calcola coordinate, permanenza temporale e prossimità spaziale."""
+        """Calcola coordinate, permanenza temporale, prossimità spaziale e salva gli eventi."""
         h, w, _ = frame.shape
         current_time = time.time()
         current_labels = []
 
-        if track_ids is None:
-            return frame, current_labels
+        if track_ids is not None:
+            for box, track_id, cls_id in zip(boxes, track_ids, class_ids):
+                x1, y1, x2, y2 = map(int, box)
+                label = names[int(cls_id)]
+                current_labels.append(label)
+                is_target_person = (label == self.target_class)
 
-        for box, track_id, cls_id in zip(boxes, track_ids, class_ids):
-            x1, y1, x2, y2 = map(int, box)
-            label = names[int(cls_id)]
-            current_labels.append(label)
-            is_target_person = (label == self.target_class)
+                # 1. Tracciamento centroide e traiettoria
+                cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                self.trajectories[track_id].append((cx, cy))
+                if len(self.trajectories[track_id]) > 20:
+                    self.trajectories[track_id].pop(0)
 
-            # 1. Tracciamento centroide e traiettoria
-            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            self.trajectories[track_id].append((cx, cy))
-            if len(self.trajectories[track_id]) > 20:
-                self.trajectories[track_id].pop(0)
+                pts = self.trajectories[track_id]
+                for i in range(1, len(pts)):
+                    cv2.line(frame, pts[i - 1], pts[i], (0, 255, 255), 2)
 
-            # Disegna la scia del movimento
-            pts = self.trajectories[track_id]
-            for i in range(1, len(pts)):
-                cv2.line(frame, pts[i - 1], pts[i], (0, 255, 255), 2)
+                # 2. Dwell Time & Evento APPARITION
+                dwell_time = 0
+                if is_target_person:
+                    is_new = (track_id not in self.first_seen)
+                    is_returned = (track_id in self.last_seen and (current_time - self.last_seen[track_id]) > self.max_lost_seconds)
 
-            # 2. Dwell Time (solo per le persone e gestione perdita temporanea)
-            dwell_time = 0
-            if is_target_person:
-                # Se l'ID era sparito da troppo tempo, lo considero un nuovo ingresso
-                if track_id in self.last_seen and (current_time - self.last_seen[track_id]) > self.max_lost_seconds:
-                    self.first_seen[track_id] = current_time
+                    if is_new or is_returned:
+                        self.first_seen[track_id] = current_time
+                        self._log_event(track_id, "APPARITION", "NORMALE", "Persona rilevata nel campo visivo")
 
-                # Se è la prima volta che vedo questa persona, salvo l'orario di ingresso
-                if track_id not in self.first_seen:
-                    self.first_seen[track_id] = current_time
+                    self.last_seen[track_id] = current_time
+                    dwell_time = int(current_time - self.first_seen[track_id])
 
-                # Aggiorno l'ultimo istante in cui l'ho vista e calcolo la durata
-                self.last_seen[track_id] = current_time
-                dwell_time = int(current_time - self.first_seen[track_id])
+                # 3. Spatial Proximity & Eventi ALERTE_PROXIMITE / FIN_ALERTE
+                box_area = (x2 - x1) * (y2 - y1)
+                frame_area = w * h
+                area_ratio = (box_area / frame_area) * 100
 
-            # 3. Spatial Proximity (Stima della vicinanza tramite area occupata)
-            box_area = (x2 - x1) * (y2 - y1)
-            frame_area = w * h
-            area_ratio = (box_area / frame_area) * 100
+                if is_target_person and area_ratio > self.proximity_threshold:
+                    proximity_alert = "VICINO"
+                    color = (0, 0, 255)
+                    if track_id not in self.active_alerts:
+                        self.active_alerts.add(track_id)
+                        self._log_event(track_id, "ALERTE_PROXIMITE", "VICINO", f"Area: {area_ratio:.1f}%")
+                elif is_target_person:
+                    proximity_alert = "NORMALE"
+                    color = (0, 255, 0)
+                    if track_id in self.active_alerts:
+                        self.active_alerts.remove(track_id)
+                        self._log_event(track_id, "FIN_ALERTE", "NORMALE", f"Area: {area_ratio:.1f}%")
+                else:
+                    proximity_alert = "OGGETTO"
+                    color = (255, 165, 0)
 
+                # 4. Render HUD sul singolo oggetto
+                cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+                if is_target_person:
+                    hud_text = f"ID:{track_id} {label} ({dwell_time}s) [{proximity_alert}]"
+                else:
+                    hud_text = f"ID:{track_id} {label} [{proximity_alert}]"
 
-            if is_target_person and area_ratio > self.proximity_threshold:
-                proximity_alert = "VICINO"
-                color = (0, 0, 255)    # Rosso: persona troppo vicina
-            elif is_target_person:
-                proximity_alert = "NORMALE"
-                color = (0, 255, 0)    # Verde: persona a distanza normale
-            else:
-                proximity_alert = "OGGETTO"
-                color = (255, 165, 0)  # Arancione/Blu: altro oggetto rilevato
+                cv2.putText(frame, hud_text, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
 
-            # Render HUD sul singolo oggetto
-            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-            if is_target_person:
-                hud_text = f"ID:{track_id} {label} ({dwell_time}s) [{proximity_alert}]"
-            else:
-                hud_text = f"ID:{track_id} {label} [{proximity_alert}]"
-
-            cv2.putText(frame, hud_text, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
+        # 5. Evento PERTE_SUIVI (controlla se qualcuno è sparito da più di max_lost_seconds)
+        lost_ids = [tid for tid, last_t in self.last_seen.items() if (current_time - last_t) > self.max_lost_seconds]
+        for tid in lost_ids:
+            total_dwell = int(self.last_seen[tid] - self.first_seen.get(tid, self.last_seen[tid]))
+            self._log_event(tid, "PERTE_SUIVI", "INACTIF", f"Durata totale: {total_dwell}s")
+            del self.last_seen[tid]
+            self.first_seen.pop(tid, None)
+            self.active_alerts.discard(tid)
 
         return frame, current_labels
-
+        
     def run(self):
         cam_idx = self.config.get("camera_index", 0)
         cap = cv2.VideoCapture(cam_idx)
