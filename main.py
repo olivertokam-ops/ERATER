@@ -82,7 +82,18 @@ class VisionThesisSystem:
         with open(self.output_csv, mode='w', newline='') as f:
             writer = csv.writer(f)
             writer.writerow(["Frame_ID", "Timestamp", "FPS", "YOLO_Inference_ms", "Active_Objects_Count"])
+    
+    def _init_events_csv(self):
+        with open(self.events_csv, mode='w', newline='', encoding='utf-8') as f:
+            writer = csv.writer(f)
+            writer.writerow(["Timestamp", "Track_ID", "Event_Type", "Alert_State", "Details"])
 
+    def _log_event(self, track_id, event_type, alert_state, details=""):
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(self.events_csv, mode='a', newline='', encoding='utf-8') as f:
+            writer = csv.writer(f)
+            writer.writerow([timestamp, track_id, event_type, alert_state, details])
+    
     def _vlm_worker(self, frame_bgr, detected_summary):
         """Worker asincrono: analizza l'immagine senza bloccare il video."""
         try:
