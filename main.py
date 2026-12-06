@@ -61,6 +61,11 @@ class VisionThesisSystem:
         # Telemetria & Logging
         self.output_csv = output_csv
         self._init_csv()
+        # Journalisation des événements (Fonctionnalité 3)
+        self.events_csv = self.config.get("events_csv", "events_log.csv")
+        self.active_alerts = set()  # Ricorda chi ha già l'allerta attiva per non scrivere 100 volte la stessa riga
+        self._init_events_csv()
+
 
     def _load_config(self, config_path):
         if not os.path.exists(config_path):
