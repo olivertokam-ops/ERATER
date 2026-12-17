@@ -1,28 +1,29 @@
 # ERATER
 
-Ce dépôt contient le prototype de l'application "ERATER", un système de vision par ordinateur conçu pour la détection d'objets, le suivi des personnes et l'estimation de proximité en temps réel.
+Ce dépôt contient le prototype de l'application **ERATER**, un système de vision par ordinateur temps réel conçu pour la détection d'objets, le suivi des personnes, le calcul du temps de présence (*dwell time*), l'estimation de proximité 2D et la journalisation des événements.
 
 ## 1. Organisation du projet
 
-Le projet est structuré de la manière suivante :
+Le dépôt est structuré de la manière suivante :
 
-- **`main.py`** : Point d'entrée principal de l'application (acquisition vidéo, inférence YOLOv8 et boucle d'affichage).
-- **`config.json`** : Fichier de configuration contenant les paramètres modulables (seuils de détection, seuils de proximité, paramètres caméra).
-- **`requirements.txt`** : Liste des dépendances et bibliothèques nécessaires au fonctionnement du projet.
-- **`benchmark_metrics.csv`** : Fichier de journalisation enregistrant la télémétrie et les événements détectés.
-- **`tests/`** : Dossier contenant les scénarios de tests unitaires et d'intégration (`test_pipeline.py`).
+- **`main.py`** : Point d'entrée principal contenant la classe `VisionThesisSystem` (capture webcam, inférence YOLOv8n, suivi persistant, analyse spatiale/temporelle, appel asynchrone au VLM et affichage HUD).
+- **`config.json`** : Fichier de configuration externe permettant de modifier les paramètres clés sans toucher au code source (indice caméra, résolution, seuil de proximité, classe cible, délai de tolérance de perte de suivi et nom du fichier de logs).
+- **`requirements.txt`** : Liste des dépendances Python nécessaires à l'exécution du projet.
+- **`benchmark_metrics.csv`** : Fichier généré automatiquement enregistrant les performances techniques (toutes les 5 frames) : numéro de frame, horodatage, FPS, latence d'inférence YOLO (ms) et nombre d'objets suivis.
+- **`events_log.csv`** : Fichier généré automatiquement enregistrant les événements métier (uniquement lors des changements d'état) : apparitions, alertes de proximité, fins d'alerte et pertes de suivi.
 
-## 2. Installation et Exécution
+## 2. Format des paramètres (`config.json`)
 
-### Prérequis
-- Python 3.10 ou supérieur
-- Une webcam fonctionnelle ou un flux vidéo compatible
-
-### Procédure d'installation
-
-1. **Cloner le dépôt GitHub :**
-   ```bash
-   git clone [https://github.com/olivertokam-ops/ERATER.git](https://github.com/olivertokam-ops/ERATER.git)
+```json
+{
+    "camera_index": 0,
+    "frame_width": 640,
+    "frame_height": 480,
+    "proximity_threshold_percent": 25.0,
+    "target_class": "person",
+    "max_lost_seconds": 3.0,
+    "events_csv": "events_log.csv"
+}](https://github.com/olivertokam-ops/ERATER.git)
    cd ERATER
 
 2. **
