@@ -9,22 +9,22 @@ from ultralytics import YOLO
 from PIL import Image
 import torch
 
+
 class VisionThesisSystem:
     def __init__(self, config_path="config.json", output_csv="benchmark_metrics.csv"):
-        
         # Caricamento configurazione esterna (nessuna soglia hardcoded)
         self.config = self._load_config(config_path)
         self.proximity_threshold = self.config.get("proximity_threshold_percent", 25.0)
         self.target_class = self.config.get("target_class", "person")
-        
+
         # Inizializzazione Rilevatore Veloce
         print("[INIT] Caricamento YOLOv8...")
         self.detector = YOLO("yolov8n.pt")
-        
+
         # Inizializzazione VLM (Slow Path)
         print("[INIT] Caricamento Vision-Language Model...")
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        
+
         # Fallback a Moondream se disponibile, altrimenti mock robusto integrato
         self.vlm_ready = False
         try:
@@ -33,8 +33,8 @@ class VisionThesisSystem:
             revision = "2024-08-26"
             self.tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision)
             self.vlm = AutoModelForCausalLM.from_pretrained(
-                model_id, 
-                trust_remote_code=True, 
+                model_id,
+                trust_remote_code=True,
                 revision=revision,
                 torch_dtype=torch.float16 if self.device == "cuda" else torch.float32
             ).to(self.device)
@@ -47,25 +47,22 @@ class VisionThesisSystem:
         # Analytics di scena
         self.trajectories = defaultdict(list)
         self.first_seen = {}
-        self.trajectories = defaultdict(list)
-        self.first_seen = {}
         self.last_seen = {}  # Memorizza quando l'ID è stato visto l'ultima volta
         self.max_lost_seconds = self.config.get("max_lost_seconds", 3.0)
         self.latest_detected_labels = []
-        self.latest_detected_labels = []
-        
+
         # Concorrenza Thread-Safe
         self.vlm_busy = False
         self.latest_interpretation = "Premi 'C' per interpretazione semantica guidata dal contesto."
-        
+
         # Telemetria & Logging
         self.output_csv = output_csv
         self._init_csv()
+
         # Journalisation des événements (Fonctionnalité 3)
         self.events_csv = self.config.get("events_csv", "events_log.csv")
-        self.active_alerts = set()  # Ricorda chi ha già l'allerta attiva per non scrivere 100 volte la stessa riga
+        self.active_alerts = set()  # Ricorda chi ha già l'allerta attiva per non scrivere duplicati
         self._init_events_csv()
-
 
     def _load_config(self, config_path):
         if not os.path.exists(config_path):
@@ -82,7 +79,7 @@ class VisionThesisSystem:
         with open(self.output_csv, mode='w', newline='') as f:
             writer = csv.writer(f)
             writer.writerow(["Frame_ID", "Timestamp", "FPS", "YOLO_Inference_ms", "Active_Objects_Count"])
-    
+
     def _init_events_csv(self):
         with open(self.events_csv, mode='w', newline='', encoding='utf-8') as f:
             writer = csv.writer(f)
@@ -93,7 +90,7 @@ class VisionThesisSystem:
         with open(self.events_csv, mode='a', newline='', encoding='utf-8') as f:
             writer = csv.writer(f)
             writer.writerow([timestamp, track_id, event_type, alert_state, details])
-    
+
     def _vlm_worker(self, frame_bgr, detected_summary):
         """Worker asincrono: analizza l'immagine senza bloccare il video."""
         try:
@@ -109,7 +106,7 @@ class VisionThesisSystem:
                 image_embeds = self.vlm.encode_image(pil_img)
                 response = self.vlm.answer_question(image_embeds, prompt, self.tokenizer)
             else:
-                time.sleep(1.0) # Simula latenza di inferenza VLM
+                time.sleep(1.0)  # Simula latenza di inferenza VLM
                 response = f"Analisi mock: Rilevati [{detected_summary}]. Persona posizionata nell'area di lavoro."
 
             self.latest_interpretation = response
@@ -154,7 +151,10 @@ class VisionThesisSystem:
                 dwell_time = 0
                 if is_target_person:
                     is_new = (track_id not in self.first_seen)
-                    is_returned = (track_id in self.last_seen and (current_time - self.last_seen[track_id]) > self.max_lost_seconds)
+                    is_returned = (
+                        track_id in self.last_seen
+                        and (current_time - self.last_seen[track_id]) > self.max_lost_seconds
+                    )
 
                     if is_new or is_returned:
                         self.first_seen[track_id] = current_time
@@ -194,7 +194,10 @@ class VisionThesisSystem:
                 cv2.putText(frame, hud_text, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
 
         # 5. Evento PERTE_SUIVI (controlla se qualcuno è sparito da più di max_lost_seconds)
-        lost_ids = [tid for tid, last_t in self.last_seen.items() if (current_time - last_t) > self.max_lost_seconds]
+        lost_ids = [
+            tid for tid, last_t in self.last_seen.items()
+            if (current_time - last_t) > self.max_lost_seconds
+        ]
         for tid in lost_ids:
             total_dwell = int(self.last_seen[tid] - self.first_seen.get(tid, self.last_seen[tid]))
             self._log_event(tid, "PERTE_SUIVI", "INACTIF", f"Durata totale: {total_dwell}s")
@@ -203,7 +206,7 @@ class VisionThesisSystem:
             self.active_alerts.discard(tid)
 
         return frame, current_labels
-        
+
     def run(self):
         cam_idx = self.config.get("camera_index", 0)
         cap = cv2.VideoCapture(cam_idx)
@@ -233,45 +236,53 @@ class VisionThesisSystem:
                     # Tracking persistente con YOLOv8
                     results = self.detector.track(frame, persist=True, verbose=False)
                     yolo_latency_ms = (time.time() - start_infer) * 1000
-    
+
                     r = results[0]
                     boxes = r.boxes.xyxy.cpu().numpy() if r.boxes.id is not None else None
                     track_ids = r.boxes.id.int().cpu().tolist() if r.boxes.id is not None else None
                     class_ids = r.boxes.cls.cpu().tolist() if r.boxes.id is not None else None
-    
+
                     # Elaborazione analitica
                     annotated_frame, self.latest_detected_labels = self.process_analytics(
                         frame, boxes, track_ids, class_ids, r.names
                     )
-    
+
                     # Calcolo FPS
                     curr_time = time.time()
                     fps = 1.0 / (curr_time - prev_time) if (curr_time - prev_time) > 0 else 0
                     prev_time = curr_time
                     frame_count += 1
-    
+
                     # Scrittura telemetria (campionata ogni 5 frame per efficienza)
                     if frame_count % 5 == 0:
                         active_count = len(track_ids) if track_ids else 0
-                        csv_writer.writerow([frame_count, round(curr_time, 2), round(fps, 1), 
-                                             round(yolo_latency_ms, 2), active_count])
-    
+                        csv_writer.writerow([
+                            frame_count, round(curr_time, 2), round(fps, 1),
+                            round(yolo_latency_ms, 2), active_count
+                        ])
+
                     # Overlay Informazioni Superiori (Dashboard HUD)
                     cv2.rectangle(annotated_frame, (0, 0), (640, 45), (20, 20, 20), -1)
-                    cv2.putText(annotated_frame, f"FPS: {fps:.1f} | Latenza YOLO: {yolo_latency_ms:.1f}ms", 
-                                (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
-    
+                    cv2.putText(
+                        annotated_frame, f"FPS: {fps:.1f} | Latenza YOLO: {yolo_latency_ms:.1f}ms",
+                        (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1
+                    )
+
                     vlm_status = "[VLM: Elaborazione...]" if self.vlm_busy else "[VLM: Pronto - Premi 'C']"
-                    cv2.putText(annotated_frame, vlm_status, (400, 28), 
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 200), 1)
-    
+                    cv2.putText(
+                        annotated_frame, vlm_status, (400, 28),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 200), 1
+                    )
+
                     # Overlay Risultato Semantico Inferiore
                     cv2.rectangle(annotated_frame, (0, 445), (640, 480), (10, 10, 10), -1)
-                    cv2.putText(annotated_frame, self.latest_interpretation[:80], (10, 468), 
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 255), 1)
-    
+                    cv2.putText(
+                        annotated_frame, self.latest_interpretation[:80], (10, 468),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 255), 1
+                    )
+
                     cv2.imshow("Sistema di Visione & Analytics Ambientale", annotated_frame)
-    
+
                     key = cv2.waitKey(1) & 0xFF
                     if key == ord('q'):
                         break
@@ -283,6 +294,7 @@ class VisionThesisSystem:
             cap.release()
             cv2.destroyAllWindows()
             print(f"[FINISH] Risorse rilasciate. Metriche salvate in: {self.output_csv}")
+
 
 if __name__ == "__main__":
     system = VisionThesisSystem()
